@@ -45,3 +45,6 @@ tmp/
 .idea/
 .DS_Store
 *:Zone.Identifier
+
+# Prod_RAG local gateway runtime state
+/gateway/run/

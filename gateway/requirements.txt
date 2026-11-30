@@ -1,0 +1,2 @@
+# Prod_RAG local gateway only (installed into gateway/.venv, separate from rag_chain).
+litellm[proxy]==1.109.1

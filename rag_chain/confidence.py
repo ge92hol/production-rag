@@ -1,5 +1,4 @@
-"""Day 6 — answer confidence as visible components plus an explicit weighted composite.
-
+"""
 Components (each 0..1, or None when not measurable for this run):
   retrieval         mean sigmoid(cross-encoder logit) over the top RETRIEVAL_CONFIDENCE_TOP_N
                     chunks. None for retrieval modes without the reranker.

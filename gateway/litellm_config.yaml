@@ -1,0 +1,23 @@
+# Prod_RAG's own LiteLLM gateway (OpenAI-compatible API on 127.0.0.1:4100/v1).
+# The RAG app only requests the alias `prod-rag-llm` (LLM_MODEL). This file is the
+# single place that names the upstream model; gateway.sh refuses to start unless it
+# appears in the live OMP catalog. There are deliberately no fallbacks.
+
+model_list:
+  - model_name: prod-rag-llm
+    litellm_params:
+      # Exact OMP catalog selector for "GPT-6 Luna" under the authenticated ChatGPT/Codex
+      # login (confirmed via `omp models --json` after `omp auth-broker login openai-codex`).
+      model: litellm_proxy/openai-codex/gpt-6-luna
+      api_base: os.environ/OMP_GATEWAY_URL
+      api_key: os.environ/OMP_GATEWAY_TOKEN
+      max_retries: 0         # no SDK-level retries inside LiteLLM either
+
+litellm_settings:
+  drop_params: true          # provider-unsupported params are dropped, not errors
+  num_retries: 0             # the RAG app sees every failure; no hidden retries
+  request_timeout: 600
+  turn_off_message_logging: true
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY

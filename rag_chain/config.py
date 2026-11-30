@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -7,24 +8,29 @@ load_dotenv()
 BASE_DIR = Path(__file__).resolve().parent
 RAW_DIR = BASE_DIR / "data" / "raw"
 PROCESSED_DIR = BASE_DIR / "data" / "processed"
-CHROMA_DIR = str(BASE_DIR / "chroma_db")
-BM25_PATH = BASE_DIR / "bm25_index.pkl"
+# Index locations can be redirected (e.g. by evaluation/ to isolated HotpotQA indexes)
+# through these env vars; unset = the normal internal-document indexes.
+CHROMA_DIR = os.getenv("RAG_CHROMA_DIR") or str(BASE_DIR / "chroma_db")
+BM25_PATH = Path(os.getenv("RAG_BM25_PATH") or BASE_DIR / "bm25_index.pkl")
 
-COLLECTION_NAME = "internal_documents"
-EMBEDDING_MODEL = "gemini-embedding-001"
-# All chat-model calls use Gemini (reads GEMINI_API_KEY, same as the embeddings).
-# Per-role models default to LLM_MODEL so experiments can swap one role at a time.
-LLM_MODEL = "gemini-3.5-flash"
+COLLECTION_NAME = os.getenv("RAG_COLLECTION_NAME") or "internal_documents"
+# Local embeddings (SentenceTransformers, no API, no cost) for documents, queries and
+# semantic chunking. 768 dims. Changing the model requires re-indexing (checked on open).
+EMBEDDING_MODEL = "BAAI/bge-base-en-v1.5"
+EMBEDDING_QUERY_INSTRUCTION = "Represent this sentence for searching relevant passages: "
+EMBEDDING_BATCH_SIZE = 32
+# One OpenAI-compatible gateway route for every chat task: Prod_RAG's own gateway
+# (gateway/), whose alias prod-rag-llm maps to openai-codex/gpt-6-luna (GPT-6 Luna) via OMP.
+LLM_BASE_URL = os.getenv("LLM_BASE_URL", "http://127.0.0.1:4100/v1")
+LLM_MODEL = os.getenv("LLM_MODEL", "prod-rag-llm")
 GRADER_MODEL = LLM_MODEL       # evidence grading + query rewriting (Day 5)
 GENERATION_MODEL = LLM_MODEL   # grounded answer generation (Day 6)
 JUDGE_MODEL = LLM_MODEL        # citation verification LLM-as-judge (Day 6)
 LLM_TEMPERATURE = 0
-LLM_THINKING_LEVEL = "low"     # Gemini 3 reasoning depth; "low" keeps per-call latency ~2-5s
-LLM_TIMEOUT_SECONDS = 90
-LLM_MAX_RETRIES = 2
-# Client-side throttle shared by every chat-model call (None = unthrottled). The Gemini
-# free tier allows 5 generate requests/min per model; raise or disable on a paid tier.
-LLM_REQUESTS_PER_MINUTE = 5
+LLM_TIMEOUT_SECONDS = float(os.getenv("LLM_TIMEOUT_SECONDS", "300"))
+LLM_MAX_RETRIES = 0           # Surface failures; never switch provider/model.
+# Optional client-side throttle shared by every chat task (None = unthrottled).
+LLM_REQUESTS_PER_MINUTE = None
 
 CHUNK_SIZE = 800
 CHUNK_OVERLAP = 150

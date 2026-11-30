@@ -1,12 +1,8 @@
-"""Shared Gemini chat-model access and numbered-context helpers.
-
-Every LLM call in the pipeline (grading, rewriting, generation, citation judging)
-returns a Pydantic object via structured output; nothing parses free-form text.
-"""
+import os
 from functools import lru_cache
 
-from config import (LLM_TEMPERATURE, LLM_THINKING_LEVEL, LLM_TIMEOUT_SECONDS, LLM_MAX_RETRIES,
-                    LLM_REQUESTS_PER_MINUTE)
+from config import (LLM_BASE_URL, LLM_TEMPERATURE, LLM_TIMEOUT_SECONDS,
+                    LLM_MAX_RETRIES, LLM_REQUESTS_PER_MINUTE)
 
 
 @lru_cache(maxsize=1)
@@ -23,20 +19,28 @@ def get_rate_limiter():
 @lru_cache(maxsize=None)
 def get_chat_model(model):
     # Lazy import + cache: ingest/retrieval-only runs never build an LLM client.
-    from langchain_google_genai import ChatGoogleGenerativeAI
-    return ChatGoogleGenerativeAI(
+    from langchain_openai import ChatOpenAI
+    api_key = os.getenv("LLM_API_KEY")
+    if not api_key or not api_key.strip():
+        raise ValueError("Set LLM_API_KEY to the existing LiteLLM client key.")
+    if not LLM_BASE_URL.strip():
+        raise ValueError("LLM_BASE_URL must name the configured OpenAI-compatible endpoint.")
+    return ChatOpenAI(
         model=model,
+        base_url=LLM_BASE_URL,
+        api_key=api_key,
         temperature=LLM_TEMPERATURE,
-        thinking_level=LLM_THINKING_LEVEL,
         timeout=LLM_TIMEOUT_SECONDS,
         max_retries=LLM_MAX_RETRIES,
         rate_limiter=get_rate_limiter(),
+        use_responses_api=False,
     )
 
 
 @lru_cache(maxsize=None)
 def get_structured_llm(model, schema):
-    return get_chat_model(model).with_structured_output(schema)
+    # OMP supports native tool calls; do not rely on OpenAI-only JSON-schema mode.
+    return get_chat_model(model).with_structured_output(schema, method="function_calling")
 
 
 def chunk_reference(ref, doc):

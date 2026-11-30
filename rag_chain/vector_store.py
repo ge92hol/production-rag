@@ -2,33 +2,76 @@ import uuid
 import chromadb
 import numpy as np
 
+from functools import lru_cache
+
 from langchain_chroma import Chroma
-from langchain_google_genai import GoogleGenerativeAIEmbeddings
+from langchain_core.embeddings import Embeddings
 
 from bm25_store import add_bm25_chunks, save_bm25_chunks
-from config import COLLECTION_NAME, CHROMA_DIR, EMBEDDING_MODEL, DEDUP_THRESHOLD
+from config import (COLLECTION_NAME, CHROMA_DIR, DEDUP_THRESHOLD, EMBEDDING_BATCH_SIZE,
+                    EMBEDDING_MODEL, EMBEDDING_QUERY_INSTRUCTION)
 
-# Explicit cosine space (applies when the collection is first created).
-COLLECTION_METADATA = {"hnsw:space": "cosine"}
+# Explicit cosine space (applies when the collection is first created). The embedding
+# model is recorded so a collection built with another model is never mixed or queried.
+COLLECTION_METADATA = {"hnsw:space": "cosine", "embedding_model": EMBEDDING_MODEL}
 
 
+class LocalEmbeddings(Embeddings):
+    """Local SentenceTransformers embeddings (no API calls) used for documents, queries
+    and semantic chunking alike. Vectors are L2-normalized, so cosine == dot product."""
+
+    def __init__(self, model_name=EMBEDDING_MODEL, query_instruction=EMBEDDING_QUERY_INSTRUCTION,
+                 batch_size=EMBEDDING_BATCH_SIZE):
+        # Lazy import: importing this module shouldn't load torch.
+        from sentence_transformers import SentenceTransformer
+        self.model_name = model_name
+        self.query_instruction = query_instruction
+        self.batch_size = batch_size
+        self.model = SentenceTransformer(model_name)
+
+    def _encode(self, texts):
+        return self.model.encode(list(texts), batch_size=self.batch_size, normalize_embeddings=True,
+                                 convert_to_numpy=True, show_progress_bar=False).tolist()
+
+    def embed_documents(self, texts):
+        return self._encode(texts) if texts else []
+
+    def embed_query(self, text):
+        # BGE v1.5: short queries -> passages use an instruction prefix; passages use none.
+        return self._encode([self.query_instruction + text])[0]
+
+    @property
+    def dimension(self):
+        return self.model.get_embedding_dimension()
+
+
+@lru_cache(maxsize=1)
 def get_embedding_model():
-    # task_type is left unset on purpose: the class then uses RETRIEVAL_DOCUMENT for
-    # embed_documents and RETRIEVAL_QUERY for embed_query. Reads GEMINI_API_KEY from env.
-    # At the default 3072 dims, gemini-embedding-001 vectors are already unit-normalized.
-    return GoogleGenerativeAIEmbeddings(model=EMBEDDING_MODEL)
+    # Cached: the model loads once per process and is shared by every caller.
+    return LocalEmbeddings()
 
 
 def get_chroma_client():
     return chromadb.PersistentClient(path=CHROMA_DIR)
 
 
+def check_embedding_model(collection):
+    stored = (collection.metadata or {}).get("embedding_model")
+    if stored != EMBEDDING_MODEL:
+        raise RuntimeError(
+            f"Chroma collection '{collection.name}' was built with embedding model {stored!r}, "
+            f"not {EMBEDDING_MODEL!r}. Rebuild it (python main.py reindex) before using it.")
+    return collection
+
+
 def get_chroma_collection(client=None):
     client = client or get_chroma_client()
-    return client.get_or_create_collection(name=COLLECTION_NAME, metadata=COLLECTION_METADATA)
+    return check_embedding_model(
+        client.get_or_create_collection(name=COLLECTION_NAME, metadata=COLLECTION_METADATA))
 
 
 def get_vector_store():
+    get_chroma_collection()  # refuse a collection built with another embedding model
     return Chroma(
         client=get_chroma_client(),
         collection_name=COLLECTION_NAME,
@@ -98,7 +141,7 @@ def deduplicate_chunks(chunks, embedding_model, existing_embeddings):
         chunk.metadata["chunk_id"] = str(uuid.uuid4())
         unique_chunks.append(chunk)
 
-    # Store the original API vectors (already computed) — no second embedding call.
+    # Store the vectors already computed — no second embedding pass.
     unique_embeddings = [embeddings[i] for i in accepted]
     return unique_chunks, unique_embeddings, skipped_existing, skipped_batch
 

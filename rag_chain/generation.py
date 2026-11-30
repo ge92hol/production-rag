@@ -1,5 +1,4 @@
-"""Day 6 — grounded answer generation over numbered context blocks.
-
+"""
 The model returns structured claims (each with its own [n] citations) grouped by
 question part, so citations can be verified per claim without parsing prose. The
 user-facing answer text is rendered deterministically from those claims.

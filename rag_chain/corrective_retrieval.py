@@ -1,9 +1,3 @@
-"""Day 5 — corrective retrieval: retrieve -> grade -> (rewrite -> retrieve -> grade) x N.
-
-A fixed, explicit workflow with a hard retry cap, not an agent. It wraps any base
-retriever `query -> list[Document]` (e.g. hybrid_retriever.retrieve), so the base
-retrieval variants stay benchmarkable with and without correction.
-"""
 from typing import Literal
 
 from langchain_core.prompts import ChatPromptTemplate

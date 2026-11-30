@@ -1,5 +1,4 @@
-"""Day 6 — verify that each cited chunk actually supports the claim it is attached to.
-
+"""
 One LLM-as-judge call per (claim, cited chunk) pair. A citation counts only if the
 judge says the chunk supports the claim; syntactic presence of [n] is never enough.
 """
@@ -42,7 +41,7 @@ def claim_status(citation_results):
     for verdict in VERDICT_ORDER:
         if verdict in verdicts:
             return verdict
-    return "unverified"  # cited, but every judge call for it failed
+    return "unverified"
 
 
 def verify_citations(answer, documents):
