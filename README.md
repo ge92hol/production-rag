@@ -22,8 +22,7 @@ benchmark (300 pipeline runs).
 - [Setup](#setup)
 - [Running](#running)
 - [Demo flow (under 4 minutes)](#demo-flow-under-4-minutes)
-- [Design decisions and trade-offs](#design-decisions-and-trade-offs)
-- [Limitations](#limitations)
+- [Design decisions](#design-decisions)
 
 ## Architecture
 
@@ -42,7 +41,7 @@ flowchart TB
         RRF["Weighted RRF<br/>dense 0.7 · sparse 0.3"]
         Rerank["Cross-encoder reranker<br/>(optional)"]
         CRAG["Corrective retrieval (optional)<br/>grade → rewrite → retrieve once"]
-        Gen["Grounded generation<br/>GPT-6 Luna via local LiteLLM gateway"]
+        Gen["Grounded generation<br/>GPT-6 Luna, OpenAI-compatible endpoint"]
         Verify["Citation verification<br/>LLM judge per claim–chunk pair"]
         Conf["Confidence scoring"]
         API["FastAPI · rag_chain/api"]
@@ -78,7 +77,7 @@ and collection, and it refuses to run if those paths resolve to the product inde
 | `corrective_retrieval.py` | Evidence grading and query rewriting |
 | `generation.py`, `citation_verification.py`, `confidence.py` | Cited claims, per-citation judging, scoring |
 | `pipeline.py` | `answer_question()`, which returns a JSON-serialisable result |
-| `llm.py` | The only LLM client (one gateway alias, no retries, no fallback) |
+| `llm.py` | Single client for the configurable OpenAI-compatible LLM endpoint |
 | `config.py` | Every model, top-k value, weight and threshold |
 | `api/` | FastAPI service that wraps the pipeline |
 | `evaluation/` | HotpotQA benchmark harness |
@@ -140,10 +139,10 @@ is missing and which documents to check.
   supporting facts are used afterwards, for scoring.
 - **Metrics:**
   - supporting-document and supporting-fact recall over the final 5 chunks;
-  - judged correctness: an LLM judge compares the answer with the gold answer only, without context;
+  - LLM-judged correctness: an LLM judge compares the answer with the gold answer only, without context;
   - groundedness: claims supported, citation precision;
-  - `grounded_correct`: judged correct, both gold documents retrieved, and every claim supported;
-  - latency per stage and gateway-reported tokens;
+  - `grounded_correct`: LLM-judged correct, both gold documents retrieved, and every claim supported;
+  - latency per stage and reported token usage;
   - 20+ failure categories per case.
 - **Fair comparison:** every setting except the compared one is held fixed, and the report
   refuses to compare runs that differ in anything else.
@@ -153,7 +152,7 @@ is missing and which documents to check.
 Six runs × 50 cases = **300 completed pipeline runs, 0 pipeline errors.** A/B/C/D use
 recursive chunking.
 
-| Config | Supporting-doc recall | Judged correct | Grounded correct | Refusal rate | Latency p50 | Tokens / query |
+| Config | Supporting-doc recall | LLM-judged correctness | Grounded correct | Refusal rate | Latency p50 | Tokens / query |
 |---|---|---|---|---|---|---|
 | A: dense only | 0.90 | 0.74 | 0.56 | 0.12 | 5.3 s | 1,746 |
 | B: hybrid (dense + BM25, RRF) | 0.86 | 0.66 | 0.44 | 0.12 | 5.1 s | 1,697 |
@@ -162,7 +161,7 @@ recursive chunking.
 
 Chunking, all with config C:
 
-| Chunking | Supporting-doc recall | Judged correct |
+| Chunking | Supporting-doc recall | LLM-judged correctness |
 |---|---|---|
 | fixed | 0.85 | 0.68 |
 | recursive | 0.87 | 0.64 |
@@ -170,27 +169,22 @@ Chunking, all with config C:
 
 ### Findings
 
-- **More retrieval stages did not automatically improve quality.** Dense-only (A) beat
-  hybrid (B) and hybrid + reranker (C) on recall and correctness on this corpus. Adding
-  BM25 pushed gold evidence below the fusion cutoff in 11 cases, and the reranker dropped
-  gold chunks in 10. These questions are paraphrastic Wikipedia questions with few exact
-  identifiers, which favours dense retrieval. Hybrid search is *expected* to help on
-  internal documentation full of IDs and error codes, but this benchmark does not show
-  that, and this README does not claim it.
+- **More retrieval stages did not automatically improve quality.** Dense-only outperformed
+  the initial hybrid and reranked configurations on this benchmark, on both recall and
+  LLM-judged correctness. Adding BM25 pushed gold evidence below the fusion cutoff in 11
+  cases, and the reranker dropped gold chunks in 10.
 - **Corrective retrieval scored best overall.** D recovered missing evidence in 7 cases, cut
-  refusals from 14% to 4%, and reached the highest recall (0.94) and correctness (0.78).
+  refusals from 14% to 4%, and reached the highest recall (0.94) and LLM-judged correctness (0.78).
   It costs about +60% median latency (8.5 s vs 5.3 s) and about 1.8× tokens, because
   grading and rewriting are extra LLM calls.
-- **Statistical caution (n = 50).** Paired tests on the stored per-case results
-  (exact McNemar for correctness, paired permutation for recall):
-  - C → D recall gain: significant (p = 0.015).
-  - C → D correctness gain: borderline (p = 0.065).
-  - D vs A, A vs B, A vs C: not significant (p ≥ 0.18).
-- **Chunking:** differences were 0–2 points of recall and at most 4 points of correctness,
-  none significant (p ≥ 0.49). HotpotQA paragraphs are short (about 15% exceed the chunk
-  size), so the three strategies rarely split text differently.
+- **Chunking:** differences were 0–2 points of recall and at most 4 points of LLM-judged
+  correctness. HotpotQA paragraphs are short (about 15% exceed the chunk size), so the three
+  strategies rarely split text differently.
+- **Statistical significance.** The C→D supporting-document recall improvement was
+  statistically significant (p = 0.015); the other configuration and chunking differences
+  were not statistically significant at n = 50.
 
-Reproduce from `rag_chain/` with the gateway running (results are written to the
+Reproduce from `rag_chain/` with the LLM endpoint configured (results are written to the
 git-ignored `evaluation/results/`):
 
 ```bash
@@ -216,20 +210,9 @@ contract. OpenAPI docs are at `http://localhost:8000/docs`.
 | `GET /v1/documents` | indexed documents with chunk counts, strategies, pages, sections |
 | `GET /v1/chunks/{chunk_id}` | one stored chunk with metadata (citation inspection) |
 | `GET /v1/config` | safe runtime settings: models, chunk sizes, top-k values, modes, strategies |
-| `GET /health` | index counts and Chroma/BM25 sync, loaded models, gateway reachability (no LLM call) |
+| `GET /health` | index counts and Chroma/BM25 sync, loaded models, LLM endpoint reachability (no LLM call) |
 
-Errors share one envelope, `{"error": {"code", "message", "details?"}}`, and never include
-stack traces:
-
-| Status | Meaning |
-|---|---|
-| 422 | validation error or unparseable document |
-| 415 | unsupported file type |
-| 413 | file too large |
-| 404 | unknown chunk or route |
-| 409 | index empty, or built with another embedding model |
-| 503 | LLM gateway unavailable |
-| 502 | LLM error |
+The API uses structured error responses and never exposes raw stack traces.
 
 The UI (Next.js, one page) offers:
 
@@ -249,13 +232,13 @@ Requires Python 3.11+, Node 22 (frontend), Docker with Compose (optional).
 ```bash
 python -m venv .venv && source .venv/bin/activate
 pip install -r rag_chain/requirements.txt
-cp .env.example .env          # set LLM_API_KEY (the local gateway's client key)
+cp .env.example .env          # set the LLM endpoint settings
 ```
 
 | Variable | Purpose |
 |---|---|
-| `LLM_API_KEY` | client key for the local gateway (also its LiteLLM master key) |
-| `LLM_BASE_URL` / `LLM_MODEL` | default `http://127.0.0.1:4100/v1` / `prod-rag-llm` |
+| `LLM_API_KEY` | API key for the LLM endpoint |
+| `LLM_BASE_URL` / `LLM_MODEL` | OpenAI-compatible endpoint URL and model name |
 | `LLM_TIMEOUT_SECONDS` | per-request timeout, default 300 |
 | `DOCKER_LLM_BASE_URL`, `BACKEND_PORT`, `FRONTEND_PORT`, `RAG_SEED_ON_START`, `RAG_MAX_UPLOAD_MB`, `CORS_ORIGINS` | optional settings for the web app and Docker (see `.env.example`) |
 
@@ -263,26 +246,14 @@ The embedding and reranker models are downloaded from Hugging Face on first use;
 no embedding API. Each Chroma collection records its embedding model, and the code refuses
 to open an index built with a different model.
 
-**LLM gateway.** Prod_RAG runs its own gateway from `gateway/`:
-
-```
-app → LiteLLM 127.0.0.1:4100/v1 (alias prod-rag-llm) → OMP auth-gateway :4110 → OMP auth-broker :8865
-    → openai-codex/gpt-6-luna (GPT-6 Luna)
-```
-
-`gateway/litellm_config.yaml` is the only file that names the upstream model. On start,
-`gateway/preflight.py` refuses to route unless that model is in the live OMP catalog.
-Grading, rewriting, generation and judging all use the same alias.
-
-```bash
-python -m venv gateway/.venv && gateway/.venv/bin/pip install -r gateway/requirements.txt
-gateway/gateway.sh start      # also: status | stop
-python rag_chain/smoke_llm.py # 6-call smoke check of the LLM stages
-```
+**LLM endpoint.** Generation, evidence grading, query rewriting and citation verification
+use a configurable OpenAI-compatible LLM endpoint. Model and endpoint settings are supplied
+through environment variables. `python rag_chain/smoke_llm.py` checks the LLM stages
+against the configured endpoint.
 
 ## Running
 
-The gateway must be running first (`gateway/gateway.sh start`).
+The LLM endpoint configured in `.env` must be reachable.
 
 **Docker Compose (one command):**
 
@@ -291,10 +262,7 @@ docker compose up --build     # UI http://localhost:3000 · API docs http://loca
 ```
 
 - **Backend image:** CPU-only torch with both models included, running offline.
-- **Gateway access:** the backend reaches the host gateway through `host.docker.internal`.
-  This works with Docker Desktop; on a plain Linux engine the gateway must listen on an
-  address containers can reach.
-- **Secrets:** only `LLM_API_KEY` is passed in, from `.env` at start-up. Images contain no secrets.
+- **Secrets:** no secrets are baked into images; the LLM key is read from `.env` at start-up.
 - **Persistent data:** the `rag-data` volume holds documents, Chroma and BM25 across restarts.
   `docker compose down -v` deletes it.
 - **Sample corpus:** loaded automatically when the index is empty. To reseed explicitly:
@@ -349,39 +317,16 @@ an onboarding guide (Markdown), a deployment guide (HTML), a two-page incident r
    retrieval confidence exists only with the reranker. Close with the benchmark finding:
    dense-only was a strong baseline, and corrective retrieval scored best.
 
-## Design decisions and trade-offs
+## Design decisions
 
-- **Wrap, don't duplicate.** The API, CLI and evaluation all call the same
-  `answer_question()`, so benchmark numbers describe the code that is served.
-- **Local embeddings and reranker.** No embedding API cost or data egress, and the models
-  are included in the image. The only remote calls are LLM calls through one gateway alias.
-- **Weighted RRF instead of score normalisation.** Dense and BM25 scores are on different
-  scales, and rank fusion avoids calibrating them. The benchmark shows the trade-off:
-  fusion can push a gold chunk below the cutoff.
-- **Equal context budget.** Every mode passes at most 5 chunks to generation, so comparisons isolate
-  retrieval quality.
-- **Bounded correction.** At most one rewrite, graded against the original question, and
-  the earlier attempt wins ties. This buys a large drop in refusals for about 1.8× tokens.
-  It is a per-request option, not hard-wired.
-- **Claims before prose.** Structured claims make per-citation verification possible.
-  Verification is deliberately conservative (no combining partial support across chunks).
-- **Fail loudly.** No LLM retries and no provider fallback. Gateway failures surface as
-  503/502 instead of silently using another model.
-- **File-based storage.** Chroma (persistent client) and BM25 sit together in one Docker
-  volume, and no separate vector database server is needed. Writes are serialised per process.
-- **Gateway outside Compose.** It needs the host's OMP login, so containers reach it over
-  `host.docker.internal` instead of copying credentials into an image.
+- **One pipeline for serving and evaluation.** The API, CLI and evaluation framework call the same `answer_question()` pipeline, so benchmark results reflect the system that is actually served.
 
-## Limitations
+- **Local retrieval stack.** BGE embeddings and the cross-encoder reranker run locally, while ChromaDB and BM25 provide complementary dense and lexical retrieval without embedding API costs.
 
-- **Small, single benchmark.** n = 50 on one dataset (HotpotQA), and most differences
-  between configurations are within noise. Internal-document performance (where BM25
-  should matter more) has not been benchmarked.
-- **Judge bias.** The answer judge and the citation judge use the same model family as the
-  generator, so self-preference bias is possible.
-- **Uncalibrated confidence.** Confidence is a heuristic, and the completeness component is
-  self-reported by the generator.
-- **Re-uploads.** Re-uploading a changed file under the same name adds new chunks but does
-  not remove the old ones. There is no delete endpoint.
-- **Ingestion lock.** The lock is per process: don't run `api.seed` while a UI upload is in progress.
-- **Scope.** No authentication or multi-tenancy; this is a single-user demo service.
+- **Rank fusion over score calibration.** Dense and BM25 scores are not directly comparable, so weighted reciprocal-rank fusion combines their rankings without requiring score normalization.
+
+- **Controlled retrieval comparisons.** Every retrieval mode passes the same maximum of five chunks to generation, making dense, hybrid, reranked and corrective configurations directly comparable.
+
+- **Bounded corrective retrieval.** Weak evidence can trigger one query rewrite and a second retrieval attempt. On the evaluation benchmark, this configuration achieved the strongest supporting-document recall while keeping correction explicitly optional.
+
+- **Structured citation verification.** Answers are represented as claims with citations before rendering, which allows each claim-citation pair to be verified and included in the confidence score.
