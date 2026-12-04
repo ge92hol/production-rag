@@ -1,0 +1,42 @@
+# One command: docker compose up --build   ->  UI http://localhost:3000, API http://localhost:8000/docs
+#
+# The LLM gateway (gateway/gateway.sh) runs on the host, not in Compose: it reuses the
+# host's OMP binary and credential store. The backend reaches it via host.docker.internal.
+# Only LLM_API_KEY is passed in (read from ./.env at `compose up` time, never baked in).
+name: prod-rag
+
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: rag_chain/Dockerfile
+    environment:
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${DOCKER_LLM_BASE_URL:-http://host.docker.internal:4100/v1}
+      LLM_MODEL: ${LLM_MODEL:-prod-rag-llm}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-300}
+      RAG_SEED_ON_START: ${RAG_SEED_ON_START:-true}   # seeds sample_corpus only if the index is empty
+      RAG_PRELOAD_MODELS: ${RAG_PRELOAD_MODELS:-true}
+      RAG_MAX_UPLOAD_MB: ${RAG_MAX_UPLOAD_MB:-20}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "${BACKEND_PORT:-8000}:8000"
+    volumes:
+      - rag-data:/app/rag_chain/data    # raw/processed docs + Chroma + BM25 survive restarts
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    environment:
+      BACKEND_URL: http://backend:8000
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  rag-data:

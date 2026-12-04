@@ -1,0 +1,21 @@
+Orbit Platform Service Limits
+
+These are the default limits for every service running on the Orbit platform. Teams can
+request higher limits with a Service Desk ticket of type LIMIT-REQ; requests are reviewed
+by the Platform team within three business days.
+
+Public API rate limit: 600 requests per minute per API token, with bursts of up to 100
+requests. Clients that exceed the limit receive HTTP 429 and must retry with exponential
+backoff.
+
+Request timeout: the API gateway closes any request that takes longer than 30 seconds.
+
+Maximum request payload: 10 MB. Larger uploads must use the pre-signed object-storage
+upload flow.
+
+Log retention: application logs are kept for 30 days. Audit logs are kept for 400 days.
+Metrics are kept for 13 months at one-minute resolution for the first 15 days and
+five-minute resolution afterwards.
+
+Container resources: the default container limit is 2 vCPU and 4 GiB of memory. A single
+service may not exceed 64 replicas without approval from the Head of Platform.

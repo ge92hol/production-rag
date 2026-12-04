@@ -1,0 +1,17 @@
+# Backend build context (repository root): only rag_chain/ and sample_corpus/ are needed.
+.git
+.env
+.env.*
+.vscode
+instructions
+gateway
+frontend
+**/__pycache__
+**/*.py[cod]
+**/.venv
+rag_chain/data
+rag_chain/chroma_db
+rag_chain/*.pkl
+rag_chain/evaluation
+rag_chain/smoke_llm.py
+rag_chain/Dockerfile

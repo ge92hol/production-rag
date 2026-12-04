@@ -48,3 +48,6 @@ tmp/
 
 # Prod_RAG local gateway runtime state
 /gateway/run/
+
+# Local design-tool caches
+.impeccable/

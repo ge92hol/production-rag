@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Orbit Deployment Guide</title>
+  <style>body { font-family: sans-serif; }</style>
+</head>
+<body>
+  <h1>Orbit Deployment Guide</h1>
+  <p>All services on the Orbit platform are deployed through the shared release pipeline.
+     Manual deployments to production are not permitted.</p>
+
+  <h2>Pipeline stages</h2>
+  <p>Every release passes through the same stages, in this order:</p>
+  <ol>
+    <li>Build: the container image is built and scanned for known vulnerabilities.</li>
+    <li>Test: unit and integration tests must pass.</li>
+    <li>Staging: the release is deployed to staging and smoke-tested automatically.</li>
+    <li>Canary: the release receives 5% of production traffic for 30 minutes.</li>
+    <li>Production: the release is rolled out to all production instances.</li>
+  </ol>
+
+  <h2>Canary analysis and automatic rollback</h2>
+  <p>During the canary stage the pipeline compares the canary with the current release.
+     The canary is rolled back automatically if its error rate exceeds 2% or its p95
+     latency exceeds 800 ms at any point during the 30-minute window.</p>
+
+  <h2>Deployment freezes</h2>
+  <p>New deployments are frozen every Friday from 15:00 UTC until Monday 08:00 UTC, and
+     during any declared SEV-1 or SEV-2 incident. An exception to a freeze requires
+     written approval from the Incident Commander or, outside an incident, from the
+     Head of Platform.</p>
+
+  <h2>Manual rollback</h2>
+  <p>To roll back a service, run:</p>
+  <pre>orbitctl rollback &lt;service&gt; --to &lt;release-id&gt;</pre>
+  <p>Rollbacks are allowed during a deployment freeze because they reduce risk. Every
+     rollback must be announced in the #deploys channel. During an active SEV-1 incident
+     a rollback must first be approved by the Incident Commander.</p>
+
+  <table>
+    <tr><th>Situation</th><th>Rollback allowed</th><th>Approval</th></tr>
+    <tr><td>Normal operation</td><td>Yes</td><td>Service owner</td></tr>
+    <tr><td>Deployment freeze</td><td>Yes</td><td>Service owner</td></tr>
+    <tr><td>Active SEV-1 incident</td><td>Yes</td><td>Incident Commander</td></tr>
+  </table>
+</body>
+</html>
